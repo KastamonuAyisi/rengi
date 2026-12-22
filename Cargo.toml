@@ -1,0 +1,16 @@
+[package]
+name = "rengi"
+version = "0.1.0"
+edition = "2021"
+description = "HEX/RGB/HSL colour converter with a terminal preview (offline, std-only)"
+license = "MIT"
+readme = "README.md"
+keywords = ["color", "hex", "rgb", "hsl", "cli"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
