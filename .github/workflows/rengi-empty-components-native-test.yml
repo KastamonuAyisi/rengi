@@ -1,0 +1,97 @@
+name: Rengi native regression (test only)
+on:
+  push:
+    branches: ['test/rengi-empty-components-native-20261227']
+    paths: ['.github/workflows/rengi-empty-components-native-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: rengi-empty-components-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'KastamonuAyisi/rengi' && github.ref == 'refs/heads/test/rengi-empty-components-native-20261227' && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '1'
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source and test-only scope
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = d3f1cc0cecdcd97a926e2de34e7c9118bed3d8dc
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/rengi-empty-components-native-test.yml'
+          git -c core.autocrlf=false -c core.eol=lf checkout-index --force -- src/main.rs Cargo.toml Cargo.lock
+          test "$(git hash-object --no-filters src/main.rs)" = 0a07e55b521286a057c87df0daff7780f7364af3
+          test "$(git hash-object --no-filters Cargo.toml)" = 1d03ad6c2ac98aa40cfdc489d5b0f4fc75a92c2c
+          test "$(git hash-object --no-filters Cargo.lock)" = 4ad97e14f88d1eb966acc92aa20c48587622dc5c
+          git diff --exit-code
+      - name: Pinned native Rust toolchain (hosted runner only)
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc +1.100.1 -vV
+          cargo +1.100.1 -vV
+          python --version
+      - name: Full native Rust tests and CLI build
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked --offline -- --test-threads=1 2>&1 | tee native-tests.log
+          grep -Fq 'test result: ok. 17 passed; 0 failed; 0 ignored;' native-tests.log
+          cargo +1.100.1 build --locked --offline
+      - name: Verify malformed and valid color CLI cases
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, pathlib, subprocess
+
+          exe = pathlib.Path('target/debug/rengi' + ('.exe' if os.name == 'nt' else '')).resolve()
+          assert exe.is_file(), f'No native executable: {exe}'
+          bad = [
+              'rgb(1,,2,3)', 'rgb(,1,2,3)', 'rgb(1,2,3,)', 'rgb(1, ,2,3)', 'rgb(1,2,,3)',
+              'rgba(1,2,3,)', 'rgba(1,2,3, ,0.5)', 'rgb(1,2,3, / 50%)',
+              'hsl(0,,100%,50%)', 'hsl(,0,100%,50%)', 'hsl(0,100%,50%,)', 'hsl(0, ,100%,50%)',
+              'hsl(0,100%,,50%)', 'hsla(0,100%,50%,)', 'hsla(0,100%,50%, ,0.5)', 'hsl(0,100%,50%, / 50%)',
+          ]
+          valid = [
+              ('rgb(203,166,247)', '#cba6f7'), ('RGB( 203 , 166 , 247 )', '#cba6f7'),
+              ('rgb(203 166 247)', '#cba6f7'), ('rgba(203,166,247,0.5)', '#cba6f7'),
+              ('rgba(203,166,247,0)', '#cba6f7'), ('rgb(203 166 247 / 50%)', '#cba6f7'),
+              ('rgb(80%, 0%, 0%)', '#cc0000'), ('hsl(0,100%,50%)', '#ff0000'),
+              ('hsl(0 100% 50%)', '#ff0000'), ('hsla(0,100%,50%,0.5)', '#ff0000'),
+              ('hsl(0 100% 50% / 50%)', '#ff0000'), ('hsl(240deg 100% 50%)', '#0000ff'),
+              ('hsla(0,0%,100%,0.4)', '#ffffff'),
+          ]
+          assert len(bad) == 16 and len(valid) == 13
+          for raw in bad:
+              result = subprocess.run([str(exe), '--json', raw], capture_output=True, text=True, encoding='utf-8', timeout=10)
+              message = result.stdout + result.stderr
+              assert result.returncode == 2 and 'invalid colour' in message and '"hex":' not in message, (raw, result.returncode, message)
+              print(f'REJECT {raw!r}: exit 2')
+          for raw, expected in valid:
+              result = subprocess.run([str(exe), '--json', raw], capture_output=True, text=True, encoding='utf-8', timeout=10)
+              assert result.returncode == 0 and not result.stderr, (raw, result.returncode, result.stderr)
+              value = json.loads(result.stdout)
+              assert value['hex'] == expected and value['rgb'] == [int(expected[i:i+2], 16) for i in (1, 3, 5)], (raw, expected, value)
+              print(f'ACCEPT {raw!r}: {expected}')
+          PY
+          test "$(git hash-object --no-filters src/main.rs)" = 0a07e55b521286a057c87df0daff7780f7364af3
+          test "$(git hash-object --no-filters Cargo.toml)" = 1d03ad6c2ac98aa40cfdc489d5b0f4fc75a92c2c
+          test "$(git hash-object --no-filters Cargo.lock)" = 4ad97e14f88d1eb966acc92aa20c48587622dc5c
+          git diff --exit-code
+          echo 'Native test suite: 17/17; CLI: 16 rejects and 13 valid cases verified against exact source.' >> "$GITHUB_STEP_SUMMARY"
