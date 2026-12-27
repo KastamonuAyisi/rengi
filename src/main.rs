@@ -206,12 +206,12 @@ fn parse_number(tok: &str, units: &[&str]) -> Option<f64> {
 /// Splits `203,166,247` or `203 166 247` (and drops a `/ alpha` tail).
 fn split_components(inner: &str) -> Vec<&str> {
     let body = inner.split('/').next().unwrap_or("").trim();
-    let parts: Vec<&str> = if body.contains(',') {
+    // Empty comma components are positional omissions, not whitespace separators.
+    if body.contains(',') {
         body.split(',').map(|p| p.trim()).collect()
     } else {
         body.split_whitespace().collect()
-    };
-    parts.into_iter().filter(|p| !p.is_empty()).collect()
+    }
 }
 
 fn strip_function<'a>(s: &'a str, names: &[&str]) -> Option<&'a str> {
@@ -247,7 +247,7 @@ fn parse_hex(body: &str, raw: &str) -> Result<Color, ParseError> {
 
 fn parse_rgb_body(inner: &str, raw: &str) -> Result<Color, ParseError> {
     let parts = split_components(inner);
-    if parts.len() < 3 {
+    if parts.len() < 3 || parts.iter().any(|part| part.is_empty()) {
         return Err(err(raw, "rgb() needs three components: rgb(r, g, b)"));
     }
     let mut ch = [0u8; 3];
@@ -270,7 +270,7 @@ fn parse_rgb_body(inner: &str, raw: &str) -> Result<Color, ParseError> {
 
 fn parse_hsl_body(inner: &str, raw: &str) -> Result<Color, ParseError> {
     let parts = split_components(inner);
-    if parts.len() < 3 {
+    if parts.len() < 3 || parts.iter().any(|part| part.is_empty()) {
         return Err(err(raw, "hsl() needs three components: hsl(h, s%, l%)"));
     }
     let h = parse_number(parts[0], &["deg"])
@@ -639,6 +639,53 @@ mod tests {
         assert_eq!(parse("hsl(240deg 100% 50%)").unwrap(), Color::new(0, 0, 255));
         assert_eq!(parse("hsla(0,0%,100%,0.4)").unwrap(), Color::new(255, 255, 255));
         assert_eq!(parse("hsl(0,0%,0%)").unwrap(), Color::new(0, 0, 0));
+    }
+
+    #[test]
+    fn rejects_empty_comma_components() {
+        for bad in [
+            "rgb(1,,2,3)",
+            "rgb(,1,2,3)",
+            "rgb(1,2,3,)",
+            "rgb(1, ,2,3)",
+            "rgb(1,2,,3)",
+            "rgba(1,2,3,)",
+            "rgba(1,2,3, ,0.5)",
+            "rgb(1,2,3, / 50%)",
+            "hsl(0,,100%,50%)",
+            "hsl(,0,100%,50%)",
+            "hsl(0,100%,50%,)",
+            "hsl(0, ,100%,50%)",
+            "hsl(0,100%,,50%)",
+            "hsla(0,100%,50%,)",
+            "hsla(0,100%,50%, ,0.5)",
+            "hsl(0,100%,50%, / 50%)",
+        ] {
+            assert!(parse(bad).is_err(), "expected error for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn valid_components_keep_whitespace_and_ignored_alpha() {
+        let violet = Color::new(203, 166, 247);
+        let red = Color::new(255, 0, 0);
+        for (input, expected) in [
+            ("rgb(203,166,247)", violet),
+            ("RGB( 203 , 166 , 247 )", violet),
+            ("rgb(203 166 247)", violet),
+            ("rgba(203,166,247,0.5)", violet),
+            ("rgba(203,166,247,0)", violet),
+            ("rgb(203 166 247 / 50%)", violet),
+            ("rgb(80%, 0%, 0%)", Color::new(204, 0, 0)),
+            ("hsl(0,100%,50%)", red),
+            ("hsl(0 100% 50%)", red),
+            ("hsla(0,100%,50%,0.5)", red),
+            ("hsl(0 100% 50% / 50%)", red),
+            ("hsl(240deg 100% 50%)", Color::new(0, 0, 255)),
+            ("hsla(0,0%,100%,0.4)", Color::new(255, 255, 255)),
+        ] {
+            assert_eq!(parse(input).unwrap(), expected, "{input}");
+        }
     }
 
     #[test]
